@@ -141,9 +141,17 @@ impl Item {
             value: timestamp.to_string(),
         })?;
 
-        let length_parsed = length.parse::<u64>().map_err(|_| Error::InvalidLength {
-            value: length.to_string(),
-        })?;
+        // The CDX index can report a negative length (e.g. "-1541027944"). Treat it as zero so that
+        // one such row doesn't cause the entire result set to be rejected.
+        let length_parsed = match length.parse::<u64>() {
+            Ok(value) => value,
+            Err(_) if length.parse::<i64>().is_ok() => 0,
+            Err(_) => {
+                return Err(Error::InvalidLength {
+                    value: length.to_string(),
+                })
+            }
+        };
 
         let status_parsed = if status == "-" {
             None
@@ -190,5 +198,39 @@ impl Item {
             self.length.to_string(),
             self.status_code(),
         ]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Error, Item};
+
+    fn parse_with_length(length: &str) -> Result<Item, Error> {
+        Item::parse_optional_record(
+            Some("https://example.com/"),
+            Some("20250101000000"),
+            Some("AJBB526CEZFOBT3FCQYLRMXQ2MSFHE3O"),
+            Some("text/html"),
+            Some(length),
+            Some("200"),
+        )
+    }
+
+    #[test]
+    fn parse_length() {
+        assert_eq!(parse_with_length("2948").unwrap().length, 2948);
+    }
+
+    #[test]
+    fn parse_negative_length_as_zero() {
+        assert_eq!(parse_with_length("-1541027944").unwrap().length, 0);
+    }
+
+    #[test]
+    fn reject_non_numeric_length() {
+        assert!(matches!(
+            parse_with_length("abc"),
+            Err(Error::InvalidLength { value }) if value == "abc"
+        ));
     }
 }
